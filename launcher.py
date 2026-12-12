@@ -97,7 +97,14 @@ def selftest(out: str) -> None:
         report["whisper"] = ctranslate2.__version__
         report["vad"] = any(Path(faster_whisper.__file__).parent.joinpath("assets").glob("*.onnx"))
         import av  # noqa: F401
-        report["ok"] = all([report["page"] == 200, report["ffmpeg"], report["deno"], report["vad"]])
+        # Local transcription reads audio through ffmpeg; check that works in the packaged app.
+        import tempfile
+        from app import audio
+        tone = Path(tempfile.mkdtemp()) / "tone.m4a"
+        subprocess.run([ffmpeg_exe(), "-y", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=1", str(tone)],
+                       check=True, creationflags=0x08000000 if sys.platform == "win32" else 0)
+        report["decode"] = len(audio.decode_audio(tone)) > 10000
+        report["ok"] = all([report["page"] == 200, report["ffmpeg"], report["deno"], report["vad"], report["decode"]])
     except Exception as exc:
         report["ok"] = False
         report["error"] = f"{type(exc).__name__}: {exc}"

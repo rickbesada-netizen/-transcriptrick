@@ -117,3 +117,18 @@ def test_friendly_errors():
 def test_repeats_far_apart_are_kept():
     raw = [{"start": 1, "end": 2, "text": "Same line."}, {"start": 90, "end": 92, "text": "Same line."}]
     assert len(timing.clean_segments(raw)) == 2
+
+
+def test_audio_is_decoded_with_ffmpeg_not_pyav(tmp_path):
+    """Newer PyAV broke faster-whisper's reader, so the app decodes audio itself."""
+    import subprocess
+
+    from app import audio
+    from app.config import ffmpeg_exe
+
+    clip = tmp_path / "tone.mp4"
+    subprocess.run([ffmpeg_exe(), "-y", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=2",
+                    "-c:a", "aac", str(clip)], check=True)
+    samples = audio.decode_audio(clip)
+    assert samples.dtype.name == "float32" and 30000 < len(samples) < 34000
+    assert 0.1 < float(abs(samples).max()) <= 1.0

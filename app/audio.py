@@ -87,11 +87,32 @@ def _load_model(name: str):
     return _model
 
 
+def decode_audio(path: Path):
+    """Turn any audio or video file into 16 kHz mono samples with the bundled ffmpeg.
+
+    faster-whisper's own reader calls PyAV with an option newer PyAV releases removed, which fails with
+    "open() got an unexpected keyword argument 'metadata_errors'". ffmpeg reads everything that would.
+    """
+    import numpy as np
+
+    exe = ffmpeg_exe()
+    if not exe:
+        raise Unavailable("ffmpeg is missing, so the audio can't be read.")
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    run = subprocess.run([exe, "-nostdin", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
+                          "-f", "f32le", "-"], capture_output=True, creationflags=flags)
+    if run.returncode or not run.stdout:
+        raise Unavailable("This audio couldn't be read: " + run.stderr.decode("utf-8", "replace").strip()[-200:])
+    return np.frombuffer(run.stdout, dtype=np.float32).copy()
+
+
 def transcribe_local(path: Path, settings: dict, tick: Tick, speech_only: bool = True) -> dict:
     name = settings.get("whisper_model") or "base"
+    tick("Reading the audio", None)
+    samples = decode_audio(path)
     tick(f"Loading the {name} speech model", None)
     model = _load_model(name)
-    segments, info = model.transcribe(str(path), language=settings.get("language") or None, beam_size=1,
+    segments, info = model.transcribe(samples, language=settings.get("language") or None, beam_size=1,
                                       vad_filter=speech_only, condition_on_previous_text=False)
     total = info.duration or 0
     out = []
