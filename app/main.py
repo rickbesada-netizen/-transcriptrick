@@ -71,9 +71,21 @@ class AskBody(BaseModel):
     history: list[dict] = []
 
 
+@app.middleware("http")
+async def fresh_static(request, call_next):
+    # The app window must never keep an old page script after an update.
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.get("/")
 def page():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for name in ("style.css", "app.js"):
+        html = html.replace(f"/static/{name}", f"/static/{name}?v={__version__}")
+    return Response(html, media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/status")

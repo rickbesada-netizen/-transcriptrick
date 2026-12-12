@@ -69,7 +69,7 @@ function markdown(md, job) {
 /* ---------- Library rail ---------- */
 function statusLine(j) {
   if (j.status === "working") return j.stage + (j.progress ? `, ${Math.round(j.progress * 100)}%` : "");
-  if (j.status === "queued") return "Waiting";
+  if (j.status === "queued") return j.ahead ? `Waiting, ${j.ahead} ahead of it in the queue` : "Waiting, next up";
   if (j.status === "failed") return "Failed";
   if (j.status === "cancelled") return "Stopped";
   return [SOURCE[j.source], j.duration ? clock(j.duration) : null].filter(Boolean).join(", ");

@@ -132,3 +132,14 @@ def test_audio_is_decoded_with_ffmpeg_not_pyav(tmp_path):
     samples = audio.decode_audio(clip)
     assert samples.dtype.name == "float32" and 30000 < len(samples) < 34000
     assert 0.1 < float(abs(samples).max()) <= 1.0
+
+
+def test_page_asks_for_fresh_scripts_after_an_update():
+    from fastapi.testclient import TestClient
+
+    from app import __version__, main
+
+    c = TestClient(main.app)
+    html = c.get("/").text
+    assert f"/static/app.js?v={__version__}" in html and f"/static/style.css?v={__version__}" in html
+    assert c.get("/static/app.js").headers["cache-control"] == "no-cache"

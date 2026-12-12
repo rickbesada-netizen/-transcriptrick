@@ -90,7 +90,7 @@ def update_job(job_id: str, **fields) -> None:
 
 def next_queued() -> dict | None:
     with connect() as con:
-        row = con.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
+        row = con.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created, position LIMIT 1").fetchone()
     return _job(row) if row else None
 
 
@@ -136,8 +136,14 @@ def get_batch(batch_id: str) -> dict | None:
         if not row:
             return None
         jobs = con.execute("SELECT * FROM jobs WHERE batch_id=? ORDER BY position", (batch_id,)).fetchall()
+        line = [r["id"] for r in con.execute(
+            "SELECT id FROM jobs WHERE status IN ('queued','working') ORDER BY status='queued', created, position")]
     batch = dict(row)
     batch["jobs"] = [_job(j) for j in jobs]
+    place = {jid: n for n, jid in enumerate(line)}
+    for job in batch["jobs"]:
+        if job["status"] == "queued" and job["id"] in place:
+            job["ahead"] = place[job["id"]]
     return batch
 
 
