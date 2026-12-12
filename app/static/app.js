@@ -212,8 +212,10 @@ function renderBatch() {
   else rollup = `<div class="prose">${markdown(roll.content)}</div><p class="byline">Written by ${esc(roll.model)}. <button class="quiet" data-do="rollup">Rewrite</button></p>`;
   const rows = b.jobs.map((j, i) => `<a class="row-item ${j.status === "failed" ? "failed" : ""}" href="#job/${j.id}"><span>${i + 1}</span><span>${j.status === "working" ? `<b class="swipe" style="--p:${Math.max(j.progress||0,.03)}">${esc(j.title)}</b>` : `<b>${esc(j.title)}</b>`}<small>${esc(j.status === "failed" ? j.error : statusLine(j))}</small></span></a>`).join("");
   $("#view").innerHTML = `<a class="back quiet" href="#">Back to list</a><div class="head"><div class="grow"><h1>${esc(b.title)}</h1>
-    <p>${esc(SOURCE[b.source] || "Links")}, ${done} of ${b.jobs.length} transcribed</p>
+    <p><span class="kind-tag">&#128221; Transcripts</span> ${esc(SOURCE[b.source] || "Links")}, ${done} of ${b.jobs.length} transcribed</p>
     <div class="actions">
+      <button class="mode-dl" data-do="batchToDownloads">&#11015; Download these as MP4 / MP3 instead</button>
+      ${b.jobs.some(j => ["queued","working"].includes(j.status)) ? `<button class="quiet" data-do="stopBatch">Stop transcribing the rest</button>` : ""}
       ${done ? `<a class="quiet" href="/api/batches/${b.id}/export">Download all (.zip)</a>` : ""}
       ${failed ? `<button class="quiet" data-do="retryAll">Retry ${failed} that didn't finish</button>` : ""}
       ${b.url ? `<a class="quiet" href="${esc(b.url)}" target="_blank" rel="noreferrer">Open original</a>` : ""}
@@ -274,8 +276,21 @@ async function poll() {
 const links = $("#links");
 links.addEventListener("input", () => { links.style.height = "auto"; links.style.height = links.scrollHeight + 2 + "px"; });
 links.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#paste").requestSubmit(); } });
-$("#paste").addEventListener("submit", e => { e.preventDefault(); readLinks("transcribe"); });
-$("#dl").addEventListener("click", () => readLinks("download"));
+// Enter repeats whichever button was used last, so someone who downloads never starts transcripts by accident.
+const lastMode = () => { try { return localStorage.getItem("mode") || "download"; } catch { return "download"; } };
+function rememberMode(m) { try { localStorage.setItem("mode", m); } catch { /* fine */ } showEnterHint(); }
+function showEnterHint() {
+  const m = lastMode();
+  links.placeholder = innerWidth < 520 ? "Paste a link" : `Paste a video or channel link (Enter = ${m === "download" ? "Download" : "Transcribe"})`;
+  $("#go").classList.toggle("enter", m !== "download"); $("#dl").classList.toggle("enter", m === "download");
+}
+$("#paste").addEventListener("submit", e => {
+  e.preventDefault();
+  const m = e.submitter?.id === "go" ? "transcribe" : e.submitter ? "download" : lastMode();
+  rememberMode(m); readLinks(m);
+});
+$("#dl").addEventListener("click", () => { rememberMode("download"); readLinks("download"); });
+showEnterHint();
 async function readLinks(mode) {
   const text = links.value.trim(), err = $("#pasteError"), btn = mode === "download" ? $("#dl") : $("#go");
   const label = btn.textContent;
@@ -403,7 +418,7 @@ function renderDownloads() {
   if (html === state.dlHtml && $(".dl-page")) return;
   state.dlHtml = html;
   const finished = list.some(d => ["done","failed","cancelled"].includes(d.status));
-  $("#view").innerHTML = `<a class="back quiet" href="#">Back to list</a><div class="dl-page"><h1>Downloads</h1>
+  $("#view").innerHTML = `<a class="back quiet" href="#">Back to list</a><div class="dl-page"><span class="kind-tag dl">&#11015; Video and audio files</span><h1>Downloads</h1>
     <div class="actions"><button class="quiet" data-dl="folder">Open downloads folder</button>
     ${finished ? `<button class="quiet" data-dl="clear">Clear finished from list</button>` : ""}</div>${html}</div>`;
 }
@@ -437,6 +452,15 @@ const actions = {
   async summarise() { await api(`/api/jobs/${state.job.id}/summary`, {method:"POST", body:{style:state.style}}); await reloadJob(); },
   async rollup() { await api(`/api/batches/${state.batch.id}/summary`, {method:"POST"}); state.batch = await api(`/api/batches/${state.batch.id}`); renderBatch(); },
   async retryAll() { await api(`/api/batches/${state.batch.id}/retry`, {method:"POST"}); state.batch = await api(`/api/batches/${state.batch.id}`); renderBatch(); },
+  batchToDownloads() {
+    const b = state.batch;
+    openGridFrom({title: b.title.replace(/\s+-\s+(Videos|Shorts|Live)$/, ""), url: b.url, source: b.source, items: b.jobs.map(j =>
+      ({url: j.url, source: j.source, kind: j.kind, title: j.title, author: j.author, duration: j.duration, thumbnail: j.thumbnail}))});
+  },
+  async stopBatch() {
+    if (!confirm("Stop the transcripts that haven't finished? Finished ones are kept.")) return;
+    await api(`/api/batches/${state.batch.id}/cancel`, {method:"POST"}); state.batch = await api(`/api/batches/${state.batch.id}`); renderBatch(); toast("Stopped");
+  },
   async deleteBatch() { await api(`/api/batches/${state.batch.id}`, {method:"DELETE"}); toast("Deleted"); location.hash = ""; await refreshLibrary(); },
 };
 document.addEventListener("click", async e => {
@@ -527,7 +551,7 @@ $("#loadModels").addEventListener("click", async () => {
 });
 
 (async function start() {
-  if (innerWidth < 520) links.placeholder = "Paste a link or playlist";
+  showEnterHint();
   state.status = await api("/api/status");
   $("#aiProvider").innerHTML = Object.entries(state.status.providers).map(([k, p]) => `<option value="${k}">${esc(p.label)}</option>`).join("");
   $("#defaultStyle").innerHTML = state.status.styles.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join("");
@@ -597,7 +621,7 @@ function renderGrid() {
   const qopts = [["best","Best"],["2160","4K"],["1440","1440p"],["1080","1080p"],["720","720p"],["480","480p"],["360","360p"]]
     .map(([v, l]) => `<option value="${v}" ${v === q ? "selected" : ""}>${l}</option>`).join("");
   $("#view").innerHTML = `<a class="back quiet" href="#">Back to list</a>
-    <div class="g-head"><div class="grow"><h1 id="gTitle">${esc(d.title || "Reading the channel")}</h1><p id="gNote" class="note"></p></div>
+    <div class="g-head"><div class="grow"><span class="kind-tag pick">&#9745; Pick videos, then choose Download or Transcribe at the bottom</span><h1 id="gTitle">${esc(d.title || "Reading the channel")}</h1><p id="gNote" class="note"></p></div>
       ${d.url ? `<a class="quiet navlink" href="${esc(d.url)}" target="_blank" rel="noreferrer">Open original</a>` : ""}</div>
     ${tabs}
     <div class="g-tools">
@@ -614,8 +638,8 @@ function renderGrid() {
       <div class="seg" role="group" aria-label="File type"><button data-gfmt="mp4" aria-pressed="${grid.fmt === "mp4"}">MP4</button><button data-gfmt="mp3" aria-pressed="${grid.fmt === "mp3"}">MP3</button></div>
       <label id="gQualWrap" ${grid.fmt === "mp3" ? "hidden" : ""}><span class="sr">Quality</span><select id="gQual">${qopts}</select></label>
       <span class="grow"></span>
-      <button class="quiet" data-g="transcribe" id="gTr">Transcribe</button>
-      <button class="primary" data-g="download" id="gDl">Download</button>
+      <button class="mode-tr" data-g="transcribe" id="gTr">&#128221; Transcribe to text</button>
+      <button class="mode-dl" data-g="download" id="gDl">&#11015; Download</button>
     </div>`;
   rebuildGrid();
 }
@@ -651,7 +675,8 @@ function gridStatus() {
   const err = $("#gErr"); err.hidden = !d.error; err.textContent = d.error || "";
   let secs = 0; for (const i of grid.sel) secs += d.items[i]?.duration || 0;
   $("#gCount").textContent = `${n} selected` + (secs ? `, ${clock(secs)}` : "");
-  $("#gDl").textContent = n ? `Download ${n}` : "Download";
+  $("#gDl").textContent = `\u2B07 Download ${n || ""} as ${(grid.fmt || "mp4").toUpperCase()}`.replace("  ", " ");
+  $("#gTr").textContent = `\u{1F4DD} Transcribe ${n || ""} to text`.replace("  ", " ");
   $("#gDl").disabled = $("#gTr").disabled = !n;
   $("#gTr").hidden = !["youtube","soundcloud"].includes(d.source);
 }
@@ -682,7 +707,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.gfmt) {
     grid.fmt = t.dataset.gfmt;
     document.querySelectorAll("[data-gfmt]").forEach(b => b.setAttribute("aria-pressed", b.dataset.gfmt === grid.fmt));
-    $("#gQualWrap").hidden = grid.fmt === "mp3"; return;
+    $("#gQualWrap").hidden = grid.fmt === "mp3"; gridStatus(); return;
   }
   const act = t.dataset.g;
   if (act === "all") { grid.view.forEach(i => setCard(i, true)); grid.auto = !grid.filter && !grid.data.done; }

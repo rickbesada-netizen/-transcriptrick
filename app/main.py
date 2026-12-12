@@ -251,6 +251,14 @@ def batch_retry(batch_id: str):
     return {"ok": True}
 
 
+@app.post("/api/batches/{batch_id}/cancel")
+def batch_cancel(batch_id: str):
+    for job in batch_or_404(batch_id)["jobs"]:
+        if job["status"] in ("queued", "working"):
+            db.update_job(job["id"], status="cancelled", stage="Stopped")
+    return {"ok": True}
+
+
 @app.get("/api/batches/{batch_id}/export")
 def batch_export(batch_id: str):
     batch = batch_or_404(batch_id)

@@ -13,11 +13,11 @@
   <form id="paste" class="paste" autocomplete="off">
     <label class="sr" for="links">Links</label>
     <textarea id="links" rows="1" spellcheck="false" placeholder="Paste a YouTube, Spotify, SoundCloud or other video link"></textarea>
-    <button id="go" class="primary" type="submit">Transcribe</button>
-    <button id="dl" class="quiet" type="button">Download</button>
+    <button id="go" class="mode-tr" type="submit" title="Get the words as text. Nothing is saved as a video.">&#128221; Transcribe to text</button>
+    <button id="dl" class="mode-dl" type="button" title="Save the videos to your PC as MP4 or MP3 files.">&#11015; Download MP4 / MP3</button>
   </form>
   <nav class="top-nav">
-    <a id="navDownloads" class="quiet navlink" href="#downloads">Downloads<span id="dlCount" class="count" hidden></span></a>
+    <a id="navDownloads" class="quiet navlink" href="#downloads">&#11015; Downloads<span id="dlCount" class="count" hidden></span></a>
     <button id="openSettings" class="quiet" type="button">Settings</button>
   </nav>
 </header>
@@ -30,6 +30,7 @@
       <label class="sr" for="find">Search your transcripts</label>
       <input id="find" type="search" placeholder="Search your transcripts">
     </div>
+    <p class="rail-title">&#128221; Transcripts <small>(text only, video downloads are under Downloads)</small></p>
     <div id="list" class="list"></div>
   </aside>
   <section class="view" id="view" tabindex="-1"></section>
