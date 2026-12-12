@@ -15,6 +15,7 @@ Transcriptrick opens in its own window. Close the window to quit.
 
 - **Transcribe**: paste a link and press Transcribe. Playlists let you tick which items to include.
 - **Download**: paste a video or playlist link and press Download, then choose MP4 video (with quality) or MP3 audio. Files go to `Downloads\Transcriptrick`, with a folder per playlist. Change the folder in Settings.
+- **Whole channels**: paste a YouTube channel link (for example `youtube.com/@name`) and press Download or Transcribe. The channel opens as a grid of thumbnails that keeps filling in as its videos are found. Click videos to tick them, shift-click to tick everything in between, or use Select all, Invert and the title filter. Switch between Videos, Shorts and Live at the top. The bar at the bottom downloads the ticked videos as MP4 or MP3 (into a folder named after the channel) or transcribes them. Any playlist also has a **Grid view** button in its picker.
 - **Summaries**: add a free Groq key in Settings (https://console.groq.com/keys). The same key makes transcription much faster.
 
 Spotify's audio is copy-protected, so Spotify links can be transcribed (from lyrics or the podcast's public feed) but not downloaded.

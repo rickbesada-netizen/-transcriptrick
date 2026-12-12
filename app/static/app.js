@@ -114,6 +114,7 @@ function renderEmpty() {
     <ul>
       <li><b>YouTube.</b> Videos, Shorts, playlists and channels, using captions when they exist.</li>
       <li><b>Download.</b> Save videos and whole playlists as MP4 or MP3, from YouTube and most other video sites.</li>
+      <li><b>Whole channels.</b> Paste a channel link to scroll every video as a grid, tick the ones you want, then download or transcribe them.</li>
       <li><b>SoundCloud.</b> Tracks, sets and profiles, transcribed from the audio.</li>
       <li><b>Spotify.</b> Songs through published lyrics, podcasts through their public feed.</li>
     </ul>
@@ -227,6 +228,7 @@ async function route() {
   state.route = id ? {type, id} : type === "downloads" ? {type} : null;
   $("#navDownloads").toggleAttribute("aria-current", type === "downloads");
   state.listHtml = ""; state.detailKey = "";
+  if (type !== "browse") { clearTimeout(grid.timer); grid.obs?.disconnect(); }
   if (type === "job" && id) {
     state.chat = []; state.style = null; state.side = "summary"; state.tab = "transcript";
     try { state.job = await api(`/api/jobs/${id}`); state.detailKey = jobKey(state.job); renderJob(); $("#view").scrollTop = 0; }
@@ -234,6 +236,8 @@ async function route() {
   } else if (type === "batch" && id) {
     try { state.batch = await api(`/api/batches/${id}`); renderBatch(); $("#view").scrollTop = 0; }
     catch (e) { toast(e.message); location.hash = ""; }
+  } else if (type === "browse" && id) {
+    await routeBrowse(id);
   } else if (type === "downloads") {
     state.dlHtml = ""; await refreshDownloads(); renderDownloads(); $("#view").scrollTop = 0;
   } else renderEmpty();
@@ -279,6 +283,13 @@ async function readLinks(mode) {
   if (!text) { links.focus(); return; }
   $("#go").disabled = $("#dl").disabled = true; btn.textContent = "Reading link";
   try {
+    // A single channel link opens as a scrollable grid where videos load in as you go.
+    const found = text.split(/\s+/).filter(Boolean);
+    if (found.length === 1 && CHANNEL_RE.test(found[0]) && !/[?&]v=/.test(found[0])) {
+      await startBrowse(found[0]);
+      $("#go").disabled = $("#dl").disabled = false; btn.textContent = label;
+      return;
+    }
     const res = await api("/api/resolve", {method:"POST", body:{text, mode}});
     if (!res.collections.length) throw new Error(res.errors[0]?.error || "Nothing was found at that link.");
     const hasList = res.collections.some(c => c.is_collection);
@@ -314,6 +325,7 @@ function openPicker(res, mode = "transcribe") {
   const errs = $("#pickErrors"); errs.hidden = !res.errors.length;
   errs.textContent = res.errors.map(e => `${e.url}: ${e.error}`).join(" ");
   $("#pickAll").checked = true;
+  $("#pickGrid").hidden = !(picking.length === 1 && picking[0].items.length > 1);
   pickCount(); $("#pick").showModal();
 }
 function pickCount() {
@@ -324,6 +336,7 @@ function pickCount() {
 $("#pickList").addEventListener("change", pickCount);
 $("#pickAll").addEventListener("change", e => { document.querySelectorAll("#pickList input").forEach(b => b.checked = e.target.checked); pickCount(); });
 $("#pickCancel").addEventListener("click", () => $("#pick").close());
+$("#pickGrid").addEventListener("click", () => { $("#pick").close(); openGridFrom(picking[0]); });
 $("#pickForm").addEventListener("submit", async e => {
   e.preventDefault();
   const chosen = picking.map((c, ci) => ({...c, items: c.items.filter((_, i) => document.querySelector(`#pickList input[data-c="${ci}"][data-i="${i}"]`).checked)})).filter(c => c.items.length);
@@ -524,3 +537,176 @@ $("#loadModels").addEventListener("click", async () => {
   poll();
   if (!state.route) links.focus();
 })();
+
+/* ---------- Channel grid: scroll a whole channel, tick videos, download or transcribe them ---------- */
+const CHANNEL_RE = /youtube\.com\/(@[^/?#\s]+|channel\/[^/?#\s]+|c\/[^/?#\s]+|user\/[^/?#\s]+)/i;
+const TAB_LABEL = {videos:"Videos", shorts:"Shorts", streams:"Live"};
+const grid = {data:null, sel:new Set(), last:null, filter:"", view:[], shown:0, auto:false, timer:null, obs:null};
+const views = n => n == null ? "" : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M views" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K views" : n + " views";
+
+async function startBrowse(url, tab) {
+  const res = await api("/api/browse", {method:"POST", body:{url, tab}});
+  grid.data = {...res, title:null, items:[], done:false, error:null};
+  grid.sel = new Set(); grid.last = null; grid.filter = ""; grid.auto = false;
+  links.value = ""; links.style.height = "auto";
+  if (location.hash === `#browse/${res.id}`) routeBrowse(res.id); else location.hash = `browse/${res.id}`;
+}
+function openGridFrom(c) {
+  grid.data = {id:"local", local:true, title:c.title, url:c.url, source:c.source, is_channel:false, items:c.items.slice(), done:true, error:null};
+  grid.sel = new Set(c.items.map((_, i) => i)); grid.last = null; grid.filter = ""; grid.auto = false;
+  location.hash = "browse/local";
+}
+async function routeBrowse(id) {
+  clearTimeout(grid.timer);
+  document.body.classList.add("reading");
+  if (!grid.data || grid.data.id !== id) {
+    if (id === "local") { location.hash = ""; return; }
+    try { const p = await api(`/api/browse/${id}`); grid.data = {...p}; grid.sel = new Set(); }
+    catch (e) { toast(e.message); location.hash = ""; return; }
+  }
+  renderGrid(); $("#view").scrollTop = 0;
+  if (!grid.data.done) pollGrid();
+}
+async function pollGrid() {
+  const d = grid.data;
+  if (!d || d.local || state.route?.type !== "browse" || state.route.id !== d.id) return;
+  try {
+    const p = await api(`/api/browse/${d.id}?offset=${d.items.length}`);
+    if (grid.data !== d) return;
+    const from = d.items.length;
+    d.items.push(...p.items); d.title = p.title || d.title; d.done = p.done; d.error = p.error;
+    if (grid.auto) for (let i = from; i < d.items.length; i++) grid.sel.add(i);
+    gridAdded(from);
+  } catch { /* try again */ }
+  if (!d.done) grid.timer = setTimeout(pollGrid, 900);
+}
+function matchesFilter(it) { return !grid.filter || it.title.toLowerCase().includes(grid.filter); }
+function cardHtml(i) {
+  const it = grid.data.items[i], on = grid.sel.has(i);
+  const thumb = it.thumbnail ? `<img src="${esc(it.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : "";
+  const meta = [it.views != null ? views(it.views) : it.author, ].filter(Boolean).join(", ");
+  return `<div class="card${on ? " on" : ""}" data-i="${i}" role="checkbox" aria-checked="${on}" tabindex="0">
+    <span class="thumb">${thumb}<span class="tick" aria-hidden="true"></span>${it.duration ? `<time>${clock(it.duration)}</time>` : ""}</span>
+    <b>${esc(it.title)}</b>${meta ? `<small>${esc(meta)}</small>` : ""}</div>`;
+}
+function renderGrid() {
+  const d = grid.data, fmt = state.settings?.download_format || "mp4", q = state.settings?.download_quality || "1080";
+  grid.fmt = grid.fmt || fmt;
+  const tabs = d.is_channel ? `<div class="seg" role="group" aria-label="Channel tab">${Object.entries(TAB_LABEL).map(([k, v]) =>
+    `<button data-gtab="${k}" aria-pressed="${d.tab === k}">${v}</button>`).join("")}</div>` : "";
+  const qopts = [["best","Best"],["2160","4K"],["1440","1440p"],["1080","1080p"],["720","720p"],["480","480p"],["360","360p"]]
+    .map(([v, l]) => `<option value="${v}" ${v === q ? "selected" : ""}>${l}</option>`).join("");
+  $("#view").innerHTML = `<a class="back quiet" href="#">Back to list</a>
+    <div class="g-head"><div class="grow"><h1 id="gTitle">${esc(d.title || "Reading the channel")}</h1><p id="gNote" class="note"></p></div>
+      ${d.url ? `<a class="quiet navlink" href="${esc(d.url)}" target="_blank" rel="noreferrer">Open original</a>` : ""}</div>
+    ${tabs}
+    <div class="g-tools">
+      <button class="quiet" data-g="all">Select all</button>
+      <button class="quiet" data-g="none">Clear</button>
+      <button class="quiet" data-g="invert">Invert</button>
+      <label class="sr" for="gFind">Filter by title</label><input id="gFind" type="search" placeholder="Filter by title" value="${esc(grid.filter)}">
+      <span class="note">Click to tick. Shift-click ticks everything in between.</span>
+    </div>
+    <p id="gErr" class="warn" hidden></p>
+    <div id="gGrid" class="g-grid"></div><div id="gMore" class="g-more"></div>
+    <div class="g-bar">
+      <b id="gCount"></b>
+      <div class="seg" role="group" aria-label="File type"><button data-gfmt="mp4" aria-pressed="${grid.fmt === "mp4"}">MP4</button><button data-gfmt="mp3" aria-pressed="${grid.fmt === "mp3"}">MP3</button></div>
+      <label id="gQualWrap" ${grid.fmt === "mp3" ? "hidden" : ""}><span class="sr">Quality</span><select id="gQual">${qopts}</select></label>
+      <span class="grow"></span>
+      <button class="quiet" data-g="transcribe" id="gTr">Transcribe</button>
+      <button class="primary" data-g="download" id="gDl">Download</button>
+    </div>`;
+  rebuildGrid();
+}
+function rebuildGrid() {
+  const d = grid.data;
+  grid.view = d.items.map((_, i) => i).filter(i => matchesFilter(d.items[i]));
+  grid.shown = 0; $("#gGrid").innerHTML = "";
+  showMore(); watchMore(); gridStatus();
+}
+function showMore(n = 120) {
+  const end = Math.min(grid.view.length, grid.shown + n);
+  if (end > grid.shown) $("#gGrid").insertAdjacentHTML("beforeend", grid.view.slice(grid.shown, end).map(cardHtml).join(""));
+  grid.shown = end;
+}
+function watchMore() {
+  grid.obs?.disconnect();
+  grid.obs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { showMore(); } }, {rootMargin:"900px"});
+  grid.obs.observe($("#gMore"));
+}
+function gridAdded(from) {
+  if (!$("#gGrid")) return;
+  const d = grid.data;
+  for (let i = from; i < d.items.length; i++) if (matchesFilter(d.items[i])) grid.view.push(i);
+  // Fill the screen straight away; further cards appear as you scroll.
+  if (grid.shown < 120 || $("#gMore").getBoundingClientRect().top < innerHeight + 900) showMore();
+  if (d.title) $("#gTitle").textContent = d.title;
+  gridStatus();
+}
+function gridStatus() {
+  const d = grid.data, n = grid.sel.size;
+  const total = d.items.length, f = grid.filter ? `, ${grid.view.length} match the filter` : "";
+  $("#gNote").textContent = d.done ? `${total} item${total === 1 ? "" : "s"}${f}` : `Loading, ${total} found so far${f}. You can start ticking now.`;
+  const err = $("#gErr"); err.hidden = !d.error; err.textContent = d.error || "";
+  let secs = 0; for (const i of grid.sel) secs += d.items[i]?.duration || 0;
+  $("#gCount").textContent = `${n} selected` + (secs ? `, ${clock(secs)}` : "");
+  $("#gDl").textContent = n ? `Download ${n}` : "Download";
+  $("#gDl").disabled = $("#gTr").disabled = !n;
+  $("#gTr").hidden = !["youtube","soundcloud"].includes(d.source);
+}
+function setCard(i, on) {
+  on ? grid.sel.add(i) : grid.sel.delete(i);
+  const c = $(`#gGrid .card[data-i="${i}"]`);
+  if (c) { c.classList.toggle("on", on); c.setAttribute("aria-checked", on); }
+}
+function toggleCard(i, shift) {
+  const on = !grid.sel.has(i);
+  if (shift && grid.last != null) {
+    const a = grid.view.indexOf(grid.last), b = grid.view.indexOf(i);
+    if (a >= 0 && b >= 0) for (let k = Math.min(a, b); k <= Math.max(a, b); k++) setCard(grid.view[k], on);
+    else setCard(i, on);
+  } else setCard(i, on);
+  if (!on) grid.auto = false;
+  grid.last = i; gridStatus();
+}
+function chosenCollection() {
+  const d = grid.data, items = [...grid.sel].sort((a, b) => a - b).map(i => d.items[i]);
+  return {title: d.title || "Channel", url: d.url, source: d.source === "web" ? null : d.source, is_collection: true, items};
+}
+document.addEventListener("click", async e => {
+  const card = e.target.closest("#gGrid .card");
+  if (card) { e.preventDefault(); toggleCard(Number(card.dataset.i), e.shiftKey); return; }
+  const t = e.target.closest("[data-g],[data-gtab],[data-gfmt]"); if (!t || !grid.data) return;
+  if (t.dataset.gtab) { if (t.dataset.gtab !== grid.data.tab) { try { await startBrowse(grid.data.url, t.dataset.gtab); } catch (ex) { toast(ex.message); } } return; }
+  if (t.dataset.gfmt) {
+    grid.fmt = t.dataset.gfmt;
+    document.querySelectorAll("[data-gfmt]").forEach(b => b.setAttribute("aria-pressed", b.dataset.gfmt === grid.fmt));
+    $("#gQualWrap").hidden = grid.fmt === "mp3"; return;
+  }
+  const act = t.dataset.g;
+  if (act === "all") { grid.view.forEach(i => setCard(i, true)); grid.auto = !grid.filter && !grid.data.done; }
+  else if (act === "none") { [...grid.sel].forEach(i => setCard(i, false)); grid.auto = false; }
+  else if (act === "invert") { grid.view.forEach(i => setCard(i, !grid.sel.has(i))); grid.auto = false; }
+  else if (act === "download" || act === "transcribe") {
+    const c = chosenCollection(); if (!c.items.length) return;
+    t.disabled = true;
+    try {
+      if (act === "download") await enqueueDownloads([c], grid.fmt, $("#gQual").value);
+      else { await enqueue([c]); }
+      toast(`${c.items.length} added`);
+    } catch (ex) { toast(ex.message); t.disabled = false; }
+    return;
+  }
+  gridStatus();
+});
+document.addEventListener("keydown", e => {
+  const card = e.target.closest?.("#gGrid .card");
+  if (card && (e.key === " " || e.key === "Enter")) { e.preventDefault(); toggleCard(Number(card.dataset.i), e.shiftKey); }
+});
+let gFindTimer;
+document.addEventListener("input", e => {
+  if (e.target.id !== "gFind") return;
+  clearTimeout(gFindTimer);
+  gFindTimer = setTimeout(() => { grid.filter = e.target.value.trim().toLowerCase(); rebuildGrid(); }, 160);
+});

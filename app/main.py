@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, audio, db, downloads, exports, sources, summarize, worker
+from . import __version__, audio, browse, db, downloads, exports, sources, summarize, worker
 from .config import ffmpeg_exe, load_settings, public_settings, save_settings
 from .timing import paragraphs
 
@@ -52,6 +52,11 @@ class Collection(BaseModel):
 
 class JobsBody(BaseModel):
     collections: list[Collection]
+
+
+class BrowseBody(BaseModel):
+    url: str
+    tab: str | None = None
 
 
 class StyleBody(BaseModel):
@@ -295,6 +300,30 @@ def test_ai():
     except summarize.AIError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"ok": True, "reply": reply[:60], "model": summarize.model_label(settings)}
+
+
+# ---------- Channel grid ----------
+
+@app.post("/api/browse")
+def browse_start(body: BrowseBody):
+    links = sources.find_links(body.url)
+    if not links:
+        raise HTTPException(400, "Paste a channel or playlist link.")
+    return browse.start(links[0], body.tab, load_settings())
+
+
+@app.get("/api/browse/{sid}")
+def browse_page(sid: str, offset: int = 0):
+    data = browse.page(sid, offset)
+    if not data:
+        raise HTTPException(404, "This list has expired. Paste the link again.")
+    return data
+
+
+@app.delete("/api/browse/{sid}")
+def browse_stop(sid: str):
+    browse.stop(sid)
+    return {"ok": True}
 
 
 # ---------- Downloads ----------
