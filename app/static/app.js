@@ -710,3 +710,53 @@ document.addEventListener("input", e => {
   clearTimeout(gFindTimer);
   gFindTimer = setTimeout(() => { grid.filter = e.target.value.trim().toLowerCase(); rebuildGrid(); }, 160);
 });
+
+/* ---------- App updates ---------- */
+const upd = {state:null, later:false};
+function updText(u) {
+  if (!u) return "";
+  if (u.phase === "installing") return `Installing version ${u.latest}. Transcriptrick will close and open again in a moment.`;
+  if (u.phase === "checking") return "Checking for updates.";
+  if (u.phase === "downloading") return `Downloading version ${u.latest}, ${Math.round((u.progress || 0) * 100)}%.`;
+  if (u.available && u.phase === "ready") return `Version ${u.latest} is ready to install. You have ${u.current}.`;
+  if (u.available) return `Version ${u.latest} is out. You have ${u.current}.`;
+  if (u.error) return `You have version ${u.current}. ${u.error}`;
+  return `You have the latest version, ${u.current}.` + (u.checked ? ` Checked ${new Date(u.checked * 1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}.` : "");
+}
+function showUpdate(u) {
+  upd.state = u;
+  const canGo = u.available && u.phase === "ready" && u.can_install;
+  $("#updNote").textContent = updText(u);
+  $("#updInstall").hidden = !canGo;
+  $("#updCheck").disabled = ["checking","downloading","installing"].includes(u.phase);
+  const bar = $("#updBar"), wanted = u.phase === "installing" || (u.available && !upd.later);
+  const canFetch = u.available && u.can_install && u.phase === "idle";
+  bar.hidden = !wanted;
+  $("#updText").innerHTML = esc(updText(u)) + (u.available && !u.can_install ? ` <a href="${esc(u.page)}" target="_blank" rel="noreferrer">Get it</a>` : "");
+  $("#updBarGo").hidden = !(canGo || canFetch); $("#updBarGo").textContent = canGo ? "Restart and update" : "Download update";
+  $("#updLater").hidden = u.phase === "installing";
+}
+async function pollUpdate() {
+  try { showUpdate(await api("/api/update")); } catch { /* try later */ }
+  const busy = ["checking","downloading"].includes(upd.state?.phase);
+  setTimeout(pollUpdate, busy ? 1000 : 60000);
+}
+async function installUpdate() {
+  const working = (state.downloads || []).filter(d => d.status === "working").length;
+  if (working && !confirm(`${working} download${working === 1 ? " is" : "s are"} running. They'll start again after the update. Update now?`)) return;
+  try {
+    showUpdate(await api("/api/update/install", {method:"POST"}));
+    $("#settings").open && $("#settings").close();
+    // The new version opens its own window; close this one once the old app has gone.
+    setTimeout(() => { try { window.close(); } catch { /* not allowed */ } }, 6000);
+  } catch (ex) { toast(ex.message); }
+}
+$("#updCheck").addEventListener("click", async () => {
+  $("#updNote").textContent = "Checking for updates.";
+  try { showUpdate(await api("/api/update/check", {method:"POST"})); setTimeout(pollUpdate, 800); } catch (ex) { toast(ex.message); }
+});
+$("#updInstall").addEventListener("click", installUpdate);
+$("#updBarGo").addEventListener("click", () => upd.state?.phase === "ready" ? installUpdate() : $("#updCheck").click());
+$("#updLater").addEventListener("click", () => { upd.later = true; $("#updBar").hidden = true; });
+$("#openSettings").addEventListener("click", () => api("/api/update").then(showUpdate).catch(() => {}));
+setTimeout(pollUpdate, 1500);

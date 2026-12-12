@@ -20,7 +20,9 @@ Transcriptrick opens in its own window. Close the window to quit.
 
 Spotify's audio is copy-protected, so Spotify links can be transcribed (from lyrics or the podcast's public feed) but not downloaded.
 
-The downloader updates itself in the background, and the update takes effect the next time Transcriptrick starts.
+Transcriptrick updates itself. When it opens, and every few hours after that, it checks GitHub for a new release and downloads it in the background. A yellow bar then offers **Restart and update**: the app closes, installs the new version quietly and opens again. Any download that was running starts again afterwards. You can also choose **Check for updates** in Settings, or turn off automatic downloading there.
+
+The video downloader (yt-dlp) also updates itself in the background, and that update takes effect the next time Transcriptrick starts.
 
 ## Your data
 

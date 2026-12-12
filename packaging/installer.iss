@@ -41,6 +41,15 @@ Name: "{userdesktop}\Transcriptrick"; Filename: "{app}\Transcriptrick.exe"; Task
 
 [Run]
 Filename: "{app}\Transcriptrick.exe"; Description: "Open Transcriptrick"; Flags: nowait postinstall skipifsilent
+; An update started from inside the app runs silently and asks for the app to open again afterwards.
+Filename: "{app}\Transcriptrick.exe"; Flags: nowait runasoriginaluser; Check: RelaunchWanted
+
 
 [UninstallRun]
 Filename: "{cmd}"; Parameters: "/c taskkill /im Transcriptrick.exe /f"; Flags: runhidden; RunOnceId: "StopTranscriptrick"
+
+[Code]
+function RelaunchWanted: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;

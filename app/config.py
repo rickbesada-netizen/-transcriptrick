@@ -36,6 +36,7 @@ DEFAULTS = {
     "auto_summary": True,
     "default_style": "overview",
     "collection_limit": 500,
+    "auto_update": True,            # fetch new versions of the app in the background
     "cookies_browser": "",          # chrome | edge | firefox | brave
     "cookies_file": "",
     "proxy": "",

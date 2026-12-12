@@ -1,6 +1,8 @@
 """HTTP API and web page."""
 from __future__ import annotations
 
+import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -11,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, audio, browse, db, downloads, exports, sources, summarize, worker
+from . import __version__, appupdate, audio, browse, db, downloads, exports, sources, summarize, worker
 from .config import ffmpeg_exe, load_settings, public_settings, save_settings
 from .timing import paragraphs
 
@@ -23,6 +25,7 @@ async def lifespan(_app):
     db.init()
     worker.start()
     downloads.start()
+    appupdate.start()
     yield
 
 
@@ -300,6 +303,32 @@ def test_ai():
     except summarize.AIError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"ok": True, "reply": reply[:60], "model": summarize.model_label(settings)}
+
+
+# ---------- App updates ----------
+
+@app.get("/api/update")
+def update_state():
+    return appupdate.snapshot()
+
+
+@app.post("/api/update/check")
+def update_check():
+    # Someone asking by hand wants the new version, whatever the automatic setting says.
+    threading.Thread(target=appupdate.check, kwargs={"download": True}, daemon=True).start()
+    time.sleep(0.3)
+    return appupdate.snapshot()
+
+
+@app.post("/api/update/install")
+def update_install():
+    busy = [d for d in db.list_downloads() if d["status"] == "working"]
+    for d in busy:
+        db.update_download(d["id"], status="queued", stage="Waiting", progress=0)
+    try:
+        return appupdate.install()
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 # ---------- Channel grid ----------

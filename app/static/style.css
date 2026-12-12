@@ -238,3 +238,10 @@ legend{font-weight:700;padding-right:10px}
   .g-head,.g-tools,.g-grid,.g-bar,.view > .seg{padding-left:14px;padding-right:14px}
   .g-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px 8px}
 }
+
+/* Update banner */
+.upd-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 18px;background:var(--marker);color:var(--on-marker);border-bottom:1px solid var(--rule);font-weight:500}
+.upd-bar span{flex:1;min-width:0}
+.upd-bar a{font-weight:700}
+.upd-bar .quiet{color:var(--on-marker);box-shadow:inset 0 0 0 1px currentColor}
+.upd-bar .primary{background:var(--on-marker);color:var(--marker)}

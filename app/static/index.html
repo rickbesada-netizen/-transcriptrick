@@ -22,6 +22,7 @@
   </nav>
 </header>
 <p id="pasteError" class="paste-error" role="alert" hidden></p>
+<div id="updBar" class="upd-bar" role="status" hidden><span id="updText"></span><button type="button" class="primary" id="updBarGo" hidden>Restart and update</button><button type="button" class="quiet" id="updLater">Later</button></div>
 
 <main class="shell">
   <aside class="rail" id="rail">
@@ -138,6 +139,15 @@
         <label>Proxy<input name="proxy" placeholder="http://user:pass@host:port"></label>
         <label>Most items per playlist<input name="collection_limit" type="number" min="1" max="5000"></label>
       </div>
+    </fieldset>
+    <fieldset>
+      <legend>Updates</legend>
+      <p class="note" id="updNote">Checking which version you have.</p>
+      <div class="row">
+        <button type="button" class="quiet" id="updCheck">Check for updates</button>
+        <button type="button" class="primary" id="updInstall" hidden>Restart and update</button>
+      </div>
+      <label class="check"><input type="checkbox" name="auto_update"> Download new versions automatically in the background</label>
     </fieldset>
     <div class="sheet-foot">
       <button type="button" class="quiet" id="settingsCancel">Cancel</button>

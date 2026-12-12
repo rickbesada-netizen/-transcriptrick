@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 datas = [("app/static", "app/static")]
-binaries, hiddenimports = [], ["app.main", "app.worker", "app.downloads", "app.updater"]
+binaries, hiddenimports = [], ["app.main", "app.worker", "app.downloads", "app.updater", "app.appupdate", "app.browse"]
 for pkg in ("faster_whisper", "ctranslate2", "av", "imageio_ffmpeg", "yt_dlp", "yt_dlp_ejs",
             "youtube_transcript_api", "tokenizers", "onnxruntime", "huggingface_hub", "uvicorn", "certifi"):
     d, b, h = collect_all(pkg)
