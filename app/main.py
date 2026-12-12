@@ -395,7 +395,21 @@ def add_downloads(body: DownloadBody):
 
 @app.get("/api/downloads")
 def list_downloads():
-    return {"downloads": db.list_downloads(), "folder": load_settings()["download_folder"]}
+    return {"downloads": db.list_downloads(), "folder": load_settings()["download_folder"],
+            "paused_until": downloads.paused_until()}
+
+
+@app.post("/api/downloads/retry-failed")
+def retry_failed_downloads():
+    count = db.retry_failed_downloads()
+    downloads.resume_now()
+    return {"count": count}
+
+
+@app.post("/api/downloads/resume")
+def resume_downloads():
+    downloads.resume_now()
+    return {"ok": True}
 
 
 def download_or_404(did: str) -> dict:

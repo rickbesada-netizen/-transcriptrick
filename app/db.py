@@ -57,6 +57,9 @@ def init() -> None:
         # Work interrupted by closing the app goes back in the queue.
         con.execute("UPDATE jobs SET status='queued', stage='Waiting', progress=0 WHERE status='working'")
         con.execute("UPDATE downloads SET status='queued', stage='Waiting', progress=0 WHERE status='working'")
+        # Added later: how many times YouTube has blocked this download, for automatic retries.
+        if "attempts" not in [r[1] for r in con.execute("PRAGMA table_info(downloads)")]:
+            con.execute("ALTER TABLE downloads ADD COLUMN attempts INTEGER DEFAULT 0")
         con.execute("UPDATE summaries SET status='failed', error='Interrupted. Generate it again.' "
                     "WHERE status IN ('pending','working')")
 
@@ -247,6 +250,13 @@ def next_download() -> dict | None:
     with connect() as con:
         row = con.execute("SELECT * FROM downloads WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
     return dict(row) if row else None
+
+
+def retry_failed_downloads() -> int:
+    with _write, connect() as con:
+        cur = con.execute("UPDATE downloads SET status='queued', stage='Waiting', progress=0, error=NULL, attempts=0 "
+                          "WHERE status='failed'")
+        return cur.rowcount
 
 
 def list_downloads() -> list[dict]:

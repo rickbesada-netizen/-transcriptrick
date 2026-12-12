@@ -379,6 +379,7 @@ const size = b => b > 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : (b / 10
 async function refreshDownloads() {
   const res = await api("/api/downloads");
   state.downloads = res.downloads;
+  state.dlPausedUntil = res.paused_until || 0;
   const busy = res.downloads.filter(d => ["queued","working"].includes(d.status)).length;
   const c = $("#dlCount"); c.hidden = !busy; c.textContent = busy;
   return res.downloads;
@@ -386,7 +387,7 @@ async function refreshDownloads() {
 function dlLine(d) {
   const kind = d.format === "mp3" ? "MP3" : `MP4${d.quality === "best" ? "" : ", " + d.quality + "p"}`;
   if (d.status === "working") return `${d.stage}${d.progress ? `, ${Math.round(d.progress * 100)}%` : ""}`;
-  if (d.status === "queued") return `Waiting, ${kind}`;
+  if (d.status === "queued") return d.attempts ? d.stage : `Waiting, ${kind}`;
   if (d.status === "failed") return d.error || "Failed";
   if (d.status === "cancelled") return "Stopped";
   return [kind, d.size ? size(d.size) : null, d.file ? d.file.split(/[\\/]/).pop() : null].filter(Boolean).join(", ");
@@ -415,11 +416,18 @@ function renderDownloads() {
     html = groups.map(([name, items]) => (name ? `<h2 class="dl-group">${esc(name)}</h2>` : "") +
       items.sort((a, b) => a.position - b.position).map(dlRow).join("")).join("");
   }
+  const finished = list.some(d => ["done","failed","cancelled"].includes(d.status));
+  const failed = list.filter(d => d.status === "failed").length;
+  const paused = state.dlPausedUntil * 1000 > Date.now();
+  const at = paused ? new Date(state.dlPausedUntil * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : "";
+  const banner = paused ? `<div class="dl-pause"><p><b>Paused until ${esc(at)}.</b> YouTube asked us to slow down, so downloads will
+    carry on by themselves then. Keep this app open.</p><button class="quiet" data-dl="resume">Resume now</button></div>` : "";
+  html = banner + html;
   if (html === state.dlHtml && $(".dl-page")) return;
   state.dlHtml = html;
-  const finished = list.some(d => ["done","failed","cancelled"].includes(d.status));
   $("#view").innerHTML = `<a class="back quiet" href="#">Back to list</a><div class="dl-page"><span class="kind-tag dl">&#11015; Video and audio files</span><h1>Downloads</h1>
     <div class="actions"><button class="quiet" data-dl="folder">Open downloads folder</button>
+    ${failed ? `<button class="quiet" data-dl="retryFailed">Retry all ${failed} failed</button>` : ""}
     ${finished ? `<button class="quiet" data-dl="clear">Clear finished from list</button>` : ""}</div>${html}</div>`;
 }
 document.addEventListener("click", async e => {
@@ -428,6 +436,8 @@ document.addEventListener("click", async e => {
   try {
     if (act === "folder") await api("/api/folder", {method:"POST"});
     else if (act === "clear") await api("/api/downloads/clear", {method:"POST"});
+    else if (act === "retryFailed") { const r = await api("/api/downloads/retry-failed", {method:"POST"}); toast(`Trying ${r.count} again`); }
+    else if (act === "resume") await api("/api/downloads/resume", {method:"POST"});
     else if (act === "remove") await api(`/api/downloads/${id}`, {method:"DELETE"});
     else await api(`/api/downloads/${id}/${act}`, {method:"POST"});
     if (!["open","reveal","folder"].includes(act)) { state.dlHtml = ""; await refreshDownloads(); renderDownloads(); }

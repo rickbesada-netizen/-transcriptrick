@@ -113,3 +113,39 @@ def test_format_options():
     assert downloads.format_options("mp4", "1080")["format_sort"][0] == "res:1080"
     assert downloads.format_options("mp4", "best")["format_sort"][0] == "res"
     assert downloads.format_options("mp3", "best")["postprocessors"][0]["preferredcodec"] == "mp3"
+
+
+def test_youtube_block_pauses_queue_and_retries(client, monkeypatch):
+    """A 'confirm you're not a bot' error puts the item back in the queue and pauses, instead of failing it."""
+    import yt_dlp
+
+    class Blocked(yt_dlp.YoutubeDL):
+        def extract_info(self, *a, **k):
+            raise yt_dlp.utils.DownloadError("ERROR: [youtube] abc: Sign in to confirm you're not a bot")
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Blocked)
+    monkeypatch.setattr(downloads, "COOLDOWNS_MIN", (0.001, 0.001))
+    monkeypatch.setattr(downloads, "MAX_ATTEMPTS", 2)
+    downloads.resume_now()
+    did = db.add_downloads(None, False, [{"url": "https://www.youtube.com/watch?v=abc", "source": "youtube",
+                                          "title": "Blocked"}], "mp4", "480")[0]
+    item = db.get_download(did)
+    downloads.run_download(item)
+    d = db.get_download(did)
+    assert d["status"] == "queued" and d["attempts"] == 1 and "slow down" in d["stage"]
+    assert downloads.paused_until() > 0 or downloads._pause["until"] > 0
+    # Second block: still retried. Third: gives up with a clear message.
+    downloads.run_download(db.get_download(did))
+    assert db.get_download(did)["status"] == "queued"
+    downloads.run_download(db.get_download(did))
+    d = db.get_download(did)
+    assert d["status"] == "failed" and "Retry all failed" in d["error"]
+
+    downloads.resume_now()
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", yt_dlp.YoutubeDL.__mro__[1])
+    r = client.post("/api/downloads/retry-failed").json()
+    assert r["count"] >= 1
+    d = db.get_download(did)
+    assert d["attempts"] == 0
+    client.delete(f"/api/downloads/{did}")
+    assert client.get("/api/downloads").json()["paused_until"] == 0

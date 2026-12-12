@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import random
 import re
 import subprocess
 import sys
@@ -16,6 +17,35 @@ from .sources import LinkError, friendly_ydl_error, matches, host_of, resolve_yt
 
 QUALITIES = ("best", "2160", "1440", "1080", "720", "480", "360")
 _wake = threading.Event()
+
+# YouTube treats many downloads in a row as a bot, so we pace them and back off when it pushes back.
+GAP_SECONDS = (6, 14)           # random pause after each YouTube download
+COOLDOWNS_MIN = (10, 20, 40)    # how long to wait after the 1st, 2nd and 3rd block in a row
+MAX_ATTEMPTS = len(COOLDOWNS_MIN)
+_pause = {"until": 0.0, "strikes": 0}
+
+
+def is_blocked(exc: Exception) -> bool:
+    low = str(exc).lower()
+    return any(w in low for w in ("sign in to confirm", "not a bot", "http error 429", "too many requests",
+                                  "rate-limit", "rate limit"))
+
+
+def paused_until() -> float:
+    return _pause["until"] if _pause["until"] > time.time() else 0.0
+
+
+def resume_now() -> None:
+    _pause["until"] = 0.0
+    _pause["strikes"] = 0
+    wake()
+
+
+def _back_off() -> float:
+    minutes = COOLDOWNS_MIN[min(_pause["strikes"], len(COOLDOWNS_MIN) - 1)]
+    _pause["strikes"] += 1
+    _pause["until"] = time.time() + minutes * 60
+    return _pause["until"]
 
 
 class Stopped(Exception):
@@ -84,7 +114,8 @@ def run_download(item: dict) -> None:
 
     folder = target_folder(item, settings)
     prefix = f"{item['position'] + 1:03d} " if item.get("group_title") else ""
-    opts = ydl_options(settings, noplaylist=True, ignore_no_formats_error=False, overwrites=False,
+    pacing = {"sleep_interval_requests": 0.75} if item.get("source") == "youtube" else {}
+    opts = ydl_options(settings, noplaylist=True, ignore_no_formats_error=False, overwrites=False, **pacing,
                        outtmpl=str(folder / f"{prefix}%(title).150B.%(ext)s"), windowsfilenames=True,
                        progress_hooks=[hook], postprocessor_hooks=[post_hook], concurrent_fragment_downloads=4,
                        **format_options(item["format"], item["quality"]))
@@ -100,13 +131,26 @@ def run_download(item: dict) -> None:
         if db.download_status(did) != "working":
             return
         db.update_download(did, status="done", stage="Saved", progress=1, file=str(path), size=path.stat().st_size,
-                           title=(info or {}).get("title") or item["title"], finished=time.time())
+                           title=(info or {}).get("title") or item["title"], finished=time.time(), attempts=0)
+        _pause["strikes"] = 0
     except Exception as exc:
         # The progress hook stops a cancelled download by raising, and yt-dlp may wrap that error.
         if db.download_status(did) != "working":
             cleanup_parts(folder)
             return
-        db.update_download(did, status="failed", stage="Failed", error=friendly_ydl_error(exc), finished=time.time())
+        attempts = (item.get("attempts") or 0) + 1
+        if is_blocked(exc) and attempts < MAX_ATTEMPTS + 1:
+            # Put it back in the queue and pause everything until YouTube calms down.
+            until = _back_off()
+            at = time.strftime("%I:%M %p", time.localtime(until)).lstrip("0")
+            db.update_download(did, status="queued", stage=f"YouTube asked us to slow down. Trying again at {at}",
+                               progress=0, error=None, attempts=attempts)
+            return
+        message = friendly_ydl_error(exc)
+        if is_blocked(exc):
+            message = ("YouTube is still blocking downloads from this computer. Wait an hour or two, make sure you're "
+                       "signed in to YouTube in the browser chosen in Settings, then choose Retry all failed.")
+        db.update_download(did, status="failed", stage="Failed", error=message, finished=time.time(), attempts=attempts)
 
 
 def cleanup_parts(folder: Path) -> None:
@@ -119,12 +163,21 @@ def cleanup_parts(folder: Path) -> None:
 
 def loop() -> None:
     while True:
+        wait = paused_until() - time.time()
+        if wait > 0:
+            _wake.wait(min(wait, 5))
+            _wake.clear()
+            continue
         item = db.next_download()
         if item:
             try:
                 run_download(item)
             except Exception as exc:   # keep the queue alive whatever happens
                 db.update_download(item["id"], status="failed", stage="Failed", error=str(exc)[:300])
+            if item.get("source") == "youtube" and db.download_status(item["id"]) == "done" and db.next_download():
+                # A short, random gap between videos, like a person watching, keeps YouTube from flagging us.
+                _wake.wait(random.uniform(*GAP_SECONDS))
+                _wake.clear()
         else:
             _wake.wait(2)
             _wake.clear()

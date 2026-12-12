@@ -257,3 +257,7 @@ legend{font-weight:700;padding-right:10px}
 .kind-tag.dl{background:#1E7A46;color:#fff}
 .kind-tag.pick{background:var(--marker);color:var(--on-marker)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .mode-dl,:root:not([data-theme="light"]) .kind-tag.dl{background:#2E9E60}}
+
+.dl-pause { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; margin: 12px 0;
+  border-radius: 12px; background: #fff6e0; border: 1px solid #f1d48a; color: #5c4400; }
+.dl-pause p { margin: 0; }
