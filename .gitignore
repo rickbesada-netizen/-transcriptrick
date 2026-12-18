@@ -1,5 +1,5 @@
 .venv/
-data/
+/data/
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -7,3 +7,7 @@ build/
 dist/
 Output/
 *.spec.bak
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
